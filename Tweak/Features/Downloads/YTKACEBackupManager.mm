@@ -141,7 +141,7 @@ static void YTKACEApplyBackupSettings(NSDictionary *settings) {
     __block NSUInteger applied = 0;
     [settings enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
         (void)stop;
-        if ([key isKindOfClass:NSString.class] && value != nil) {
+        if ([key isKindOfClass:NSString.class] && [key hasPrefix:@"YTKACE.Preference."] && value != nil) {
             [defaults setObject:value forKey:key];
             applied++;
         }

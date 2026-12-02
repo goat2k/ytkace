@@ -24,7 +24,16 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 cp -R "$SRC/Resources/." "$OUT/"
 cp "$SRC/Info.plist" "$OUT/Info.plist"
-plutil -replace CFBundleSupportedPlatforms -json "[\"$PLATFORM\"]" "$OUT/Info.plist"
+python3 - "$OUT/Info.plist" "$PLATFORM" <<'PLIST'
+import pathlib
+import plistlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info["CFBundleSupportedPlatforms"] = [sys.argv[2]]
+path.write_bytes(plistlib.dumps(info))
+PLIST
 
 xcrun -sdk "$SDK" clang -target "$TARGET" -isysroot "$(xcrun -sdk "$SDK" --show-sdk-path)" \
   -fobjc-arc -fapplication-extension -Os \

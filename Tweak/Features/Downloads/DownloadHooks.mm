@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../Interface/AiSList.h"
 #import "DownloadCoordinator.h"
 #import "DownloadLog.h"
@@ -43,14 +44,12 @@ static NSMutableDictionary<NSString *, NSArray *> *YTKACEPlayerRequests;
 static NSMutableDictionary<NSString *, id> *YTKACEPlaybackRequests;
 static NSInteger YTKACEPlayerHookAttempts;
 static NSString *YTKACELastCapturedVideoID;
-id YTKACELatestPlayerAuthorization;
+__weak id YTKACELatestPlayerAuthorization;
 
 NSString *YTKACELastVideoID(void) {
     return [YTKACELastCapturedVideoID copy];
 }
 static NSString *YTKACERequestVideoID(id request);
-static void YTKACEPersistPlayerRequest(id request);
-static BOOL YTKACEUsingRestoredRequest;
 static id YTKACECopyObject(id object);
 
 static NSURLRequest *YTKACEURLRequestFromObject(id object) {
@@ -86,6 +85,8 @@ static YTKACEOnesieSessionState *YTKACELastOnesieSession;
 
 static void YTKACEPruneOnesieSessions(void) {
     NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-900.0];
+    if ([YTKACELastOnesieSession.capturedAt compare:cutoff] == NSOrderedAscending)
+        YTKACELastOnesieSession = nil;
     NSMutableArray<NSString *> *expired = [NSMutableArray array];
     for (NSString *key in YTKACEOnesieSessions) {
         YTKACEOnesieSessionState *state = YTKACEOnesieSessions[key];
@@ -123,7 +124,7 @@ static void YTKACECaptureOnesieSession(id factory,
     state.factory = factory;
     state.playerRequest = YTKACECopyObject(playerRequest);
     state.authorization = YTKACECopyObject(authorization);
-    if (authorization != nil) YTKACELatestPlayerAuthorization = authorization;
+    YTKACELatestPlayerAuthorization = authorization;
     state.dataLoader = dataLoader;
     state.context = context;
     state.cryptor = cryptor;
@@ -305,8 +306,7 @@ static id YTKACEHAMBuildURLRequest(id receiver, SEL selector) {
         : nil;
     if ([result isKindOfClass:NSURLRequest.class]) {
         NSURLRequest *request = result;
-        NSString *host = request.URL.host.lowercaseString;
-        if ([host containsString:@"googlevideo.com"] &&
+        if (YTKACEHTTPSDomain(request.URL, @"googlevideo.com") &&
             [request.HTTPMethod.uppercaseString isEqualToString:@"POST"]) {
             NSData *rawBody = nil;
             SEL bodySelector = NSSelectorFromString(@"HTTPBody");
@@ -379,12 +379,9 @@ static void YTKACECaptureService(id receiver, id request) {
     @synchronized (YTKACESABRDownloader.class) {
         YTKACELastPlayerService = receiver;
         YTKACELastPlayerRequest = requestCopy;
-        YTKACEUsingRestoredRequest = NO;
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-            YTKACEPersistPlayerRequest(requestCopy ?: request);
-        });
         if (YTKACEPlayerRequests == nil) YTKACEPlayerRequests = [NSMutableDictionary dictionary];
         if (videoID.length != 0) {
+            if (YTKACEPlayerRequests.count >= 32) [YTKACEPlayerRequests removeAllObjects];
             YTKACEPlayerRequests[videoID] = @[receiver, requestCopy ?: request];
         }
     }
@@ -521,6 +518,7 @@ static id YTKACEMakePlaybackRequest(id receiver,
             YTKACEPlaybackRequests = [NSMutableDictionary dictionary];
         }
         if (videoID.length != 0) {
+            if (YTKACEPlaybackRequests.count >= 32) [YTKACEPlaybackRequests removeAllObjects];
             YTKACEPlaybackRequests[videoID] = YTKACECopyObject(request);
         }
     }
@@ -551,16 +549,12 @@ static void YTKACECaptureFactory(id receiver, id request, id properties, id resu
     @synchronized (YTKACESABRDownloader.class) {
         YTKACELastPlayerFactory = receiver;
         YTKACELastPlayerRequest = YTKACECopyObject(request);
-        YTKACEUsingRestoredRequest = NO;
-        id persistCopy = YTKACELastPlayerRequest;
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-            YTKACEPersistPlayerRequest(persistCopy);
-        });
         YTKACELastRequestProperties = properties;
         if (videoID.length != 0 && YTKACELastPlayerService != nil) {
             if (YTKACEPlayerRequests == nil) {
                 YTKACEPlayerRequests = [NSMutableDictionary dictionary];
             }
+            if (YTKACEPlayerRequests.count >= 32) [YTKACEPlayerRequests removeAllObjects];
             YTKACEPlayerRequests[videoID] = @[
                 YTKACELastPlayerService, YTKACECopyObject(request)
             ];
@@ -568,6 +562,7 @@ static void YTKACECaptureFactory(id receiver, id request, id properties, id resu
                 if (YTKACEPlaybackRequests == nil) {
                     YTKACEPlaybackRequests = [NSMutableDictionary dictionary];
                 }
+                if (YTKACEPlaybackRequests.count >= 32) [YTKACEPlaybackRequests removeAllObjects];
                 YTKACEPlaybackRequests[videoID] =
                     YTKACECopyObject(YTKACELastPlaybackRequest);
             }
@@ -836,25 +831,6 @@ void YTKACEPreparePlayer(NSString *videoID,
     YTKACEPreparePlayerWithRoute(videoID, NO, completion);
 }
 
-static NSURL *YTKACERequestSeedURL(void) {
-    return [YTKACEApplicationSupportDirectory()
-        URLByAppendingPathComponent:@"player-request.pb"];
-}
-
-static void YTKACEPersistPlayerRequest(id request) {
-    static NSTimeInterval lastWrite;
-    NSTimeInterval now = NSDate.date.timeIntervalSinceReferenceDate;
-    if (now - lastWrite < 60.0) return;
-    if (![request respondsToSelector:NSSelectorFromString(@"data")]) {
-        return;
-    }
-    NSData *encoded = ((id (*)(id, SEL))objc_msgSend)(
-        request, NSSelectorFromString(@"data"));
-    if (![encoded isKindOfClass:NSData.class] || encoded.length == 0) return;
-    lastWrite = now;
-    [encoded writeToURL:YTKACERequestSeedURL() atomically:YES];
-}
-
 NSString *YTKACEPlayerOnBehalfOfUser(void) {
     id request = nil;
     @synchronized (YTKACESABRDownloader.class) {
@@ -867,46 +843,6 @@ NSString *YTKACEPlayerOnBehalfOfUser(void) {
     } @catch (__unused NSException *exception) {
         return nil;
     }
-}
-
-void YTKACEDiscardRestoredRequest(void) {
-    BOOL restored = NO;
-    @synchronized (YTKACESABRDownloader.class) {
-        restored = YTKACEUsingRestoredRequest;
-        if (restored) {
-            YTKACELastPlayerRequest = nil;
-            YTKACEUsingRestoredRequest = NO;
-        }
-    }
-    if (!restored) return;
-    [NSFileManager.defaultManager removeItemAtURL:YTKACERequestSeedURL()
-                                            error:NULL];
-    YTKACEDownloadLog(@"resolve", @"discarded stale player request seed");
-}
-
-void YTKACERestorePlayerRequest(void) {
-    @synchronized (YTKACESABRDownloader.class) {
-        if (YTKACELastPlayerRequest != nil) return;
-    }
-    NSData *encoded = [NSData dataWithContentsOfURL:YTKACERequestSeedURL()];
-    if (encoded.length == 0) return;
-    Class requestClass = NSClassFromString(@"YTIPlayerRequest");
-    SEL parse = NSSelectorFromString(@"parseFromData:error:");
-    if (requestClass == Nil || ![requestClass respondsToSelector:parse]) return;
-    NSError *error = nil;
-    id restored = ((id (*)(id, SEL, id, NSError **))objc_msgSend)(
-        requestClass, parse, encoded, &error);
-    if (restored == nil) {
-        YTKACEDownloadLog(@"resolve", @"request seed parse failed error=%@",
-            error.localizedDescription ?: @"unknown");
-        return;
-    }
-    @synchronized (YTKACESABRDownloader.class) {
-        YTKACELastPlayerRequest = restored;
-        YTKACEUsingRestoredRequest = YES;
-    }
-    YTKACEDownloadLog(@"resolve", @"restored player request bytes=%lu",
-        (unsigned long)encoded.length);
 }
 
 static IMP OriginalOfflineVideoExecute;
@@ -1075,8 +1011,6 @@ static NSString *YTKACEOfflineCommandVideoID(id command) {
     if (packedMatch != nil) {
         return [dump substringWithRange:[packedMatch rangeAtIndex:1]];
     }
-    YTKACEDownloadLog(@"feed", @"no video id in command dump=%@",
-        dump.length > 300 ? [dump substringToIndex:300] : dump);
     return nil;
 }
 

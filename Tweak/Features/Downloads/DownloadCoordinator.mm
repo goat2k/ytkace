@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "DownloadCoordinator.h"
 #import "../../UI/OverlayButtonHost.h"
 #import "../../YTKACE.h"
@@ -316,7 +317,7 @@ void YTKACESaveVideoToPhotosFile(NSURL *url,
         _jobs = [NSMutableDictionary dictionary];
         _activeJobs = [NSMutableDictionary dictionary];
         NSURLSessionConfiguration *configuration =
-            NSURLSessionConfiguration.defaultSessionConfiguration;
+            YTKACEPrivateConfiguration();
         configuration.timeoutIntervalForRequest = 30.0;
         configuration.timeoutIntervalForResource = 60.0 * 60.0;
         NSOperationQueue *queue = [NSOperationQueue new];
@@ -992,7 +993,7 @@ void YTKACESaveVideoToPhotosFile(NSURL *url,
         return;
     }
     __weak YTKACEDownloadCoordinator *weakSelf = self;
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession dataTaskWithURL:url
+    NSURLSessionDataTask *task = [YTKACEPrivateSession() dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             (void)response;
             UIImage *image = error == nil ? [UIImage imageWithData:data] : nil;
@@ -1993,7 +1994,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
     if (job.thumbnailURL == nil) return;
     NSURL *imageURL = [base URLByAppendingPathExtension:@"jpg"];
     NSString *identifier = job.identifier;
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:job.thumbnailURL completionHandler:^(NSData *data,
             NSURLResponse *response, NSError *error) {
         (void)response;
@@ -2122,7 +2123,7 @@ static YTKACEStreamOption *YTKACEPreferredAudio(NSArray<YTKACEStreamOption *> *o
         handler(nil);
         return;
     }
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:job.thumbnailURL
       completionHandler:^(NSData *data, __unused NSURLResponse *response,
                           __unused NSError *error) {

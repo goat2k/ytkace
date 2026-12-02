@@ -39,8 +39,13 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallPiPHooks();
     YTKACEInstallPlaybackFixHooks();
     YTKACEInstallDownloadHooks();
-    YTKACESABRRestoreSeed();
-    YTKACERestorePlayerRequest();
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"YTKACE.Cache.TVVisitor"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"YTKACE.Cache.DirectVisitor"];
+    NSFileManager *manager = NSFileManager.defaultManager;
+    for (NSString *name in @[@"sabr-seed.plist", @"player-request.pb", @"Logs/downloads.log"]) {
+        [manager removeItemAtURL:[YTKACEApplicationSupportDirectory() URLByAppendingPathComponent:name] error:nil];
+    }
+    [manager removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"ytkace-outgoing.pb"] error:nil];
     YTKACEInstallPlaylistDownloaderHooks();
     YTKACEInstallFeedDownloadHooks();
     YTKACEInstallQueueHooks();

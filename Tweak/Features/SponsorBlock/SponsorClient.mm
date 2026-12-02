@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "SponsorClient.h"
 #import "SponsorPreferences.h"
 #import <math.h>
@@ -25,7 +26,7 @@
         _cache.countLimit = 128;
 
         NSURLSessionConfiguration *configuration =
-            NSURLSessionConfiguration.ephemeralSessionConfiguration;
+            YTKACEPrivateConfiguration();
         configuration.timeoutIntervalForRequest = 10.0;
         configuration.timeoutIntervalForResource = 15.0;
         configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;

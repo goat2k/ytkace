@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Preferences.h"
 #import "../Downloads/DownloadLog.h"
@@ -71,7 +72,7 @@ static NSData *YTKACETVFetch(NSURLRequest *request, NSInteger *status) {
     __block NSData *result = nil;
     __block NSInteger code = 0;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, __unused NSError *error) {
         result = data;
         code = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
@@ -94,7 +95,9 @@ static NSMutableURLRequest *YTKACETVRequest(NSString *path, NSDictionary *body, 
 }
 
 static NSString *YTKACETVVisitor(BOOL refresh) {
-    NSDictionary *cached = YTKACEPreferenceObject(YTKACETVVisitorKey);
+    static NSDictionary *sessionVisitor;
+    NSDictionary *cached;
+    @synchronized (YTKACETVVisitorKey) { cached = sessionVisitor; }
     if (!refresh && [cached isKindOfClass:NSDictionary.class]) {
         NSString *value = cached[@"id"];
         NSNumber *time = cached[@"time"];
@@ -110,8 +113,7 @@ static NSString *YTKACETVVisitor(BOOL refresh) {
     id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     NSString *visitor = [json isKindOfClass:NSDictionary.class] ? json[@"responseContext"][@"visitorData"] : nil;
     if ([visitor isKindOfClass:NSString.class] && visitor.length != 0) {
-        YTKACESetPreferenceObject(YTKACETVVisitorKey,
-            @{@"id": visitor, @"time": @(NSDate.date.timeIntervalSince1970)});
+        @synchronized (YTKACETVVisitorKey) { sessionVisitor = @{@"id": visitor, @"time": @(NSDate.date.timeIntervalSince1970)}; }
         return visitor;
     }
     YTKACEDownloadLog(@"tv", @"visitor failed http=%ld", (long)status);

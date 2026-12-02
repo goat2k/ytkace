@@ -1,3 +1,5 @@
+#import "../../Runtime/ServiceIdentity.h"
+#import "../../Runtime/Network.h"
 #import "SponsorPreferences.h"
 #import "../Downloads/DownloadLog.h"
 #import "../Interface/AiSList.h"
@@ -24,13 +26,10 @@ static NSString * const YTKACESponsorWhitelistKey = @"YTKACE.Preference.SponsorB
 static NSString * const YTKACESponsorUserIDKey = @"YTKACE.SponsorBlock.UserID";
 
 static NSString *YTKACESponsorUserID(void) {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *stored = [defaults stringForKey:YTKACESponsorUserIDKey];
-    if (stored.length >= 30) return stored;
-    NSString *generated = [[NSString stringWithFormat:@"%@%@", NSUUID.UUID.UUIDString, NSUUID.UUID.UUIDString]
-        stringByReplacingOccurrencesOfString:@"-" withString:@""];
-    [defaults setObject:generated forKey:YTKACESponsorUserIDKey];
-    return generated;
+    return YTKACEServiceIdentity(YTKACESponsorUserIDKey, ^{
+        return [[NSString stringWithFormat:@"%@%@", NSUUID.UUID.UUIDString, NSUUID.UUID.UUIDString]
+            stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    });
 }
 
 static NSString *YTKACESponsorTimeText(double seconds) {
@@ -92,15 +91,11 @@ static void YTKACESponsorPost(NSString *path, NSDictionary *body, NSString *what
     request.timeoutInterval = 20.0;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
             ? ((NSHTTPURLResponse *)response).statusCode : 0;
-        NSString *text = data.length != 0 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         YTKACEDownloadLog(@"sponsor", @"%@ status=%ld", what, (long)status);
-        YTKACEDebugLog(@"sponsor", @"%@ response=%@ error=%@", what,
-                       text.length > 300 ? [text substringToIndex:300] : (text ?: @"-"),
-                       error.localizedDescription ?: @"-");
         dispatch_async(dispatch_get_main_queue(), ^{ completion(status); });
     }] resume];
 }
@@ -111,8 +106,13 @@ static void YTKACESponsorVote(NSDictionary *segment, BOOL up) {
         YTKACEShowNotice(YTKACELocalized(@"This segment can't be voted on"));
         return;
     }
+    NSString *userID = YTKACESponsorUserID();
+    if (!userID.length) {
+        YTKACEShowNotice(YTKACELocalized(@"Could not access vote identity"));
+        return;
+    }
     YTKACESponsorPost(@"/api/voteOnSponsorTime",
-                      @{@"UUID": uuid, @"userID": YTKACESponsorUserID(), @"type": @(up ? 1 : 0)},
+                      @{@"UUID": uuid, @"userID": userID, @"type": @(up ? 1 : 0)},
                       up ? @"upvote" : @"downvote", ^(NSInteger status) {
         if (status == 200) YTKACEShowNotice(YTKACELocalized(@"Vote sent"));
         else if (status == 429) YTKACEShowNotice(YTKACELocalized(@"Too many votes. Try again later."));
@@ -165,9 +165,14 @@ static void YTKACESponsorSubmit(NSString *category) {
         YTKACEShowNotice(YTKACELocalized(@"Mark a start and end first"));
         return;
     }
+    NSString *userID = YTKACESponsorUserID();
+    if (!userID.length) {
+        YTKACEShowNotice(YTKACELocalized(@"Could not access vote identity"));
+        return;
+    }
     NSDictionary *body = @{
         @"videoID": videoID,
-        @"userID": YTKACESponsorUserID(),
+        @"userID": userID,
         @"userAgent": [NSString stringWithFormat:@"YTKACE/%@", YTKACEVersion],
         @"videoDuration": @(YTKACESponsorActiveDuration()),
         @"segments": @[@{@"segment": @[@(start), @(end)], @"category": category, @"actionType": @"skip"}]

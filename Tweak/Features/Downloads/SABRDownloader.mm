@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "SABRDownloader.h"
 #import "DownloadLog.h"
 #import "StreamResolver.h"
@@ -33,90 +34,21 @@ void YTKACESABRSetCurrentVideoID(NSString *videoID) {
     }
 }
 
-static NSURL *YTKACESABRSeedURL(void) {
-    NSURL *directory = YTKACEApplicationSupportDirectory();
-    return [directory URLByAppendingPathComponent:@"sabr-seed.plist"];
-}
-
-static void YTKACESABRPersistSeed(NSData *body, NSDictionary *headers) {
-    static NSTimeInterval lastWrite;
-    static BOOL wroteWithHeaders;
-    NSTimeInterval now = NSDate.date.timeIntervalSinceReferenceDate;
-    BOOL upgrade = headers.count != 0 && !wroteWithHeaders;
-    if (!upgrade && now - lastWrite < 30.0) return;
-    if (headers.count != 0) wroteWithHeaders = YES;
-    if (body.length == 0) {
-        YTKACEDownloadLog(@"resolve", @"seed skip body=0");
-        return;
-    }
-    lastWrite = now;
-    NSDictionary *seed = headers.count != 0
-        ? @{@"body": body, @"headers": headers} : @{@"body": body};
-    NSError *error = nil;
-    NSData *encoded = [NSPropertyListSerialization dataWithPropertyList:seed
-        format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
-    NSURL *url = YTKACESABRSeedURL();
-    BOOL wrote = encoded.length != 0 &&
-        [encoded writeToURL:url atomically:YES];
-    YTKACEDownloadLog(@"resolve",
-        @"seed write ok=%d bytes=%lu headers=%lu error=%@ path=%@",
-        wrote, (unsigned long)encoded.length, (unsigned long)headers.count,
-        error.localizedDescription ?: @"none", url.path);
-}
-
-void YTKACESABRRestoreSeed(void) {
-    @synchronized (YTKACESABRDownloader.class) {
-        if (YTKACESABRNativeBody.length != 0) return;
-    }
-    NSData *encoded = [NSData dataWithContentsOfURL:YTKACESABRSeedURL()];
-    if (encoded.length == 0) return;
-    NSDictionary *seed = [NSPropertyListSerialization
-        propertyListWithData:encoded options:NSPropertyListImmutable
-                      format:NULL error:NULL];
-    NSData *body = seed[@"body"];
-    NSDictionary *headers = seed[@"headers"];
-    if (![body isKindOfClass:NSData.class]) return;
-    @synchronized (YTKACESABRDownloader.class) {
-        YTKACESABRNativeBody = [body copy];
-        if ([headers isKindOfClass:NSDictionary.class] && headers.count != 0) {
-            YTKACESABRNativeHeaders = [headers copy];
-        }
-    }
-    YTKACEDownloadLog(@"resolve", @"restored sabr seed body=%lu headers=%lu",
-        (unsigned long)body.length, (unsigned long)headers.count);
-}
-
 NSString *YTKACESABRCurrentVideoIDValue(void) {
     @synchronized (YTKACESABRDownloader.class) {
         return [YTKACESABRCurrentVideoID copy];
     }
 }
 
-void YTKACESABRSetNativeHeaders(NSDictionary<NSString *, NSString *> *headers) {
-    if (headers.count == 0) return;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-        NSData *body = nil;
-        NSDictionary *current = nil;
-        @synchronized (YTKACESABRDownloader.class) {
-            body = [YTKACESABRNativeBody copy];
-            current = [headers copy];
-        }
-        if (body.length != 0) YTKACESABRPersistSeed(body, current);
-    });
-    @synchronized (YTKACESABRDownloader.class) {
-        YTKACESABRNativeHeaders = [headers copy];
-        if (YTKACESABRCurrentVideoID.length != 0) {
-            if (YTKACESABRHeadersByVideo == nil) {
-                YTKACESABRHeadersByVideo = [NSMutableDictionary dictionary];
-            }
-            YTKACESABRHeadersByVideo[YTKACESABRCurrentVideoID] = [headers copy];
-        }
-    }
-    NSMutableArray<NSString *> *summary = [NSMutableArray array];
+static NSDictionary *YTKACESABRSafeHeaders(NSDictionary *headers) {
+    NSMutableDictionary *safe = [NSMutableDictionary dictionary];
     for (NSString *key in headers) {
-        [summary addObject:[NSString stringWithFormat:@"%@:%lu", key,
-            (unsigned long)[headers[key] length]]];
+        NSString *name = key.lowercaseString;
+        if ([name isEqualToString:@"user-agent"] || [name isEqualToString:@"origin"] ||
+            [name isEqualToString:@"accept-language"] || [name isEqualToString:@"x-goog-visitor-id"] ||
+            [name hasPrefix:@"x-youtube-client-"]) safe[key] = headers[key];
     }
+    return [safe copy];
 }
 
 static NSDictionary<NSString *, NSString *> *YTKACESABRCurrentNativeHeaders(
@@ -133,26 +65,28 @@ static NSDictionary<NSString *, NSString *> *YTKACESABRCurrentNativeHeaders(
 }
 
 void YTKACESABRSetNativeRequest(NSURLRequest *request) {
-    if (request == nil) return;
+    if (!YTKACEHTTPSDomain(request.URL, @"googlevideo.com")) return;
     BOOL usable = YTKACESABRIsPlaybackBody(request.HTTPBody);
     if (!usable) {
         return;
     }
-    YTKACESABRSetNativeHeaders(request.allHTTPHeaderFields);
+    NSDictionary *headers = YTKACESABRSafeHeaders(request.allHTTPHeaderFields);
     @synchronized (YTKACESABRDownloader.class) {
+        YTKACESABRNativeHeaders = headers;
         YTKACESABRNativeBody = [request.HTTPBody copy];
         if (YTKACESABRCurrentVideoID.length != 0 && request.HTTPBody.length != 0) {
             if (YTKACESABRBodiesByVideo == nil) {
                 YTKACESABRBodiesByVideo = [NSMutableDictionary dictionary];
             }
+            if (!YTKACESABRHeadersByVideo) YTKACESABRHeadersByVideo = [NSMutableDictionary dictionary];
+            if (YTKACESABRBodiesByVideo.count >= 32) {
+                [YTKACESABRBodiesByVideo removeAllObjects];
+                [YTKACESABRHeadersByVideo removeAllObjects];
+            }
+            YTKACESABRHeadersByVideo[YTKACESABRCurrentVideoID] = headers;
             YTKACESABRBodiesByVideo[YTKACESABRCurrentVideoID] = [request.HTTPBody copy];
         }
         NSData *config = YTKACEPBDataField(request.HTTPBody, 5);
-        NSData *seedBody = [request.HTTPBody copy];
-        NSDictionary *seedHeaders = [YTKACESABRNativeHeaders copy];
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-            YTKACESABRPersistSeed(seedBody, seedHeaders);
-        });
         if (config.length != 0) {
             if (YTKACESABRBodiesByConfig == nil) {
                 YTKACESABRBodiesByConfig = [NSMutableDictionary dictionary];
@@ -163,7 +97,7 @@ void YTKACESABRSetNativeRequest(NSURLRequest *request) {
                 [YTKACESABRHeadersByConfig removeAllObjects];
             }
             YTKACESABRBodiesByConfig[config] = [request.HTTPBody copy];
-            YTKACESABRHeadersByConfig[config] = [request.allHTTPHeaderFields copy];
+            YTKACESABRHeadersByConfig[config] = headers;
         }
     }
 }
@@ -337,6 +271,7 @@ static BOOL YTKACEPBReadVarint(NSData *data, NSUInteger *offset, uint64_t *value
     NSUInteger shift = 0;
     while (*offset < data.length && shift < 70) {
         uint8_t byte = bytes[(*offset)++];
+        if (shift == 63 && byte > 1) return NO;
         result |= ((uint64_t)(byte & 0x7f)) << shift;
         if ((byte & 0x80) == 0) {
             *value = result;
@@ -359,7 +294,7 @@ static BOOL YTKACEPBSkip(NSData *data, NSUInteger *offset, uint8_t wire) {
     }
     if (wire == 2) {
         uint64_t length = 0;
-        if (!YTKACEPBReadVarint(data, offset, &length) || *offset + length > data.length) {
+        if (!YTKACEPBReadVarint(data, offset, &length) || length > data.length - *offset) {
             return NO;
         }
         *offset += (NSUInteger)length;
@@ -398,7 +333,7 @@ static NSData *YTKACEPBDataField(NSData *data, NSUInteger wanted) {
         uint8_t wire = (uint8_t)(key & 7);
         if (wire == 2) {
             uint64_t length = 0;
-            if (!YTKACEPBReadVarint(data, &offset, &length) || offset + length > data.length) {
+            if (!YTKACEPBReadVarint(data, &offset, &length) || length > data.length - offset) {
                 break;
             }
             NSData *value = [data subdataWithRange:NSMakeRange(offset, (NSUInteger)length)];
@@ -430,7 +365,7 @@ static NSString *YTKACEPBFieldSummary(NSData *data) {
         uint8_t wire = (uint8_t)(key & 7);
         if (wire == 2) {
             uint64_t length = 0;
-            if (!YTKACEPBReadVarint(data, &offset, &length) || offset + length > data.length) break;
+            if (!YTKACEPBReadVarint(data, &offset, &length) || length > data.length - offset) break;
             [fields addObject:[NSString stringWithFormat:@"%lu:%llu",
                 (unsigned long)field, length]];
             offset += (NSUInteger)length;
@@ -446,17 +381,6 @@ static NSString *YTKACEPBFieldSummary(NSData *data) {
 static NSString *YTKACEPBStringField(NSData *data, NSUInteger field) {
     NSData *value = YTKACEPBDataField(data, field);
     return value != nil ? [[NSString alloc] initWithData:value encoding:NSUTF8StringEncoding] : nil;
-}
-
-static NSString *YTKACESABRHex(NSData *data, NSUInteger limit) {
-    if (data.length == 0) return @"";
-    const uint8_t *bytes = (const uint8_t *)data.bytes;
-    NSUInteger length = MIN(data.length, limit);
-    NSMutableString *result = [NSMutableString stringWithCapacity:length * 2];
-    for (NSUInteger index = 0; index < length; index++) {
-        [result appendFormat:@"%02x", bytes[index]];
-    }
-    return result;
 }
 
 static BOOL YTKACEUMPValue(NSData *data, NSUInteger *offset, uint32_t *result) {
@@ -884,11 +808,8 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
     [self clearRound:self.video];
     [self clearRound:self.audio];
     if (self.requestNumber == 0) {
-        NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ytkace-outgoing.pb"];
-        [request writeToFile:path atomically:YES];
-        YTKACEDownloadLog(self.identifier, @"request fields native=%lu outgoing=%lu summary=%@ dump=%@",
-            (unsigned long)nativeBody.length, (unsigned long)request.length,
-            YTKACEPBFieldSummary(request), path);
+        YTKACEDownloadLog(self.identifier, @"request fields native=%lu outgoing=%lu summary=%@",
+            (unsigned long)nativeBody.length, (unsigned long)request.length, YTKACEPBFieldSummary(request));
     }
     return request;
 }
@@ -970,7 +891,7 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
     }
     self.headers = [NSMutableDictionary dictionary];
     self.contexts = [NSMutableDictionary dictionary];
-    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    NSURLSessionConfiguration *configuration = YTKACEPrivateConfiguration();
     configuration.timeoutIntervalForRequest = 60.0;
     configuration.timeoutIntervalForResource = 3600.0;
     configuration.waitsForConnectivity = YES;
@@ -1018,7 +939,7 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
     NSInteger logicalRequestNumber = self.requestNumber;
     NSInteger wireRequestNumber = logicalRequestNumber;
     NSURL *baseURL = [NSURL URLWithString:self.serverURL];
-    if (baseURL == nil) {
+    if (!YTKACEHTTPSDomain(baseURL, @"googlevideo.com")) {
         [self fail:[self error:@"SABR setup did not provide a request URL." code:2]];
         return;
     }
@@ -1247,6 +1168,12 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
     });
 }
 
+- (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
+    completionHandler:(void (^)(NSURLRequest *))completionHandler {
+    completionHandler(YTKACEHTTPSDomain(request.URL, @"googlevideo.com") ? request : nil);
+}
+
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)dataTask
  didReceiveResponse:(NSURLResponse *)response
   completionHandler:(void (^)(NSURLSessionResponseDisposition disposition))completionHandler {
@@ -1261,6 +1188,11 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
     didReceiveData:(NSData *)data {
     (void)session;
     if (self.finished || dataTask.taskDescription.integerValue != self.activeRequestNumber) return;
+    const NSUInteger limit = 64 * 1024 * 1024;
+    if (data.length > limit - self.activeResponseData.length) {
+        [dataTask cancel];
+        return;
+    }
     [self.activeResponseData appendData:data];
     self.activeNetworkBytes += (int64_t)data.length;
     NSTimeInterval now = NSDate.date.timeIntervalSinceReferenceDate;
@@ -1555,10 +1487,6 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
         NSNumber *partType = @(type);
         partCounts[partType] = @([partCounts[partType] unsignedIntegerValue] + 1);
         partBytes[partType] = @([partBytes[partType] unsignedLongLongValue] + size);
-        if (self.requestNumber <= 1 && (type == 46 || type == 51)) {
-            YTKACEDownloadLog(self.identifier, @"directive type=%u data=%@", type,
-                [part base64EncodedStringWithOptions:0]);
-        }
         if (type == 20) [self handleHeader:part];
         else if (type == 21) [self handleMedia:part];
         else if (type == 22) [self finishHeader:part];
@@ -1573,9 +1501,8 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
             rejected = YES;
             rejectionType = YTKACEPBStringField(part, 1);
             rejectionCode = (NSInteger)YTKACEPBIntegerField(part, 2, 0);
-            YTKACEDownloadLog(self.identifier, @"SABR error type=%@ code=%ld data=%@",
-                rejectionType ?: @"unknown", (long)rejectionCode,
-                YTKACESABRHex(part, 64));
+            YTKACEDownloadLog(self.identifier, @"SABR error type=%@ code=%ld",
+                rejectionType ?: @"unknown", (long)rejectionCode);
         }
         else if (type == 47 && size <= 8) terminalMarker = YES;
         else if (type == 57) [self handleContext:part];
@@ -1584,8 +1511,8 @@ NSUInteger YTKACEPurgeDownloadScratch(BOOL includeActive) {
             protectionRetries = (NSInteger)YTKACEPBIntegerField(part, 2, 0);
             attestation = protectionStatus >= 3;
             YTKACEDownloadLog(self.identifier,
-                @"protection status=%ld retries=%ld data=%@", (long)protectionStatus,
-                (long)protectionRetries, YTKACESABRHex(part, 64));
+                @"protection status=%ld retries=%ld", (long)protectionStatus,
+                (long)protectionRetries);
         }
     }
     NSMutableArray<NSString *> *partSummary = [NSMutableArray array];

@@ -8,37 +8,13 @@ static NSURL *YTKACEDownloadLogURL(void) {
     static NSURL *cached = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSArray<NSNumber *> *candidates = @[@(NSDocumentDirectory),
-                                            @(NSApplicationSupportDirectory),
-                                            @(NSCachesDirectory)];
-        for (NSNumber *candidate in candidates) {
-            NSURL *base = [NSFileManager.defaultManager
-                URLsForDirectory:(NSSearchPathDirectory)candidate.unsignedIntegerValue
-                       inDomains:NSUserDomainMask].firstObject;
-            if (base == nil) continue;
-            NSURL *directory = [[base URLByAppendingPathComponent:@"YTKACE" isDirectory:YES]
-                URLByAppendingPathComponent:@"Logs" isDirectory:YES];
-            NSError *error = nil;
-            if (![NSFileManager.defaultManager createDirectoryAtURL:directory
-                                       withIntermediateDirectories:YES
-                                                        attributes:nil
-                                                             error:&error]) {
-                continue;
-            }
-            NSURL *probe = [directory URLByAppendingPathComponent:@"downloads.log"];
-            if (![NSFileManager.defaultManager fileExistsAtPath:probe.path] &&
-                ![[NSData data] writeToURL:probe atomically:YES]) {
-                continue;
-            }
-            cached = probe;
-            break;
-        }
-        if (cached == nil) {
-            cached = [NSURL fileURLWithPath:
-                [NSTemporaryDirectory() stringByAppendingPathComponent:@"ytkace-downloads.log"]];
-        }
-        [NSUserDefaults.standardUserDefaults setObject:cached.path
-                                                forKey:@"YTKACELogPath"];
+        NSURL *base = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory
+            inDomains:NSUserDomainMask].firstObject;
+        NSURL *dir = [base URLByAppendingPathComponent:@"YTKACE/Diagnostics" isDirectory:YES];
+        [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES
+            attributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} error:nil];
+        cached = [dir URLByAppendingPathComponent:@"downloads.log"];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"YTKACELogPath"];
     });
     return cached;
 }
@@ -74,7 +50,7 @@ void YTKACESetDebugLogsEnabled(BOOL enabled) {
 static void YTKACEWriteLogLine(NSString *identifier, NSString *message);
 
 void YTKACEDownloadLog(NSString *identifier, NSString *format, ...) {
-    if (format.length == 0) return;
+    if (format.length == 0 || !YTKACEDebugLogsEnabled()) return;
     va_list arguments;
     va_start(arguments, format);
     NSString *message = [[NSString alloc] initWithFormat:format arguments:arguments];

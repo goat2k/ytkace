@@ -24,8 +24,6 @@ FOUNDATION_EXPORT void YTKACESABRSetStandaloneClient(NSString *identifier,
     NSData * _Nullable clientInfo, NSDictionary<NSString *, NSString *> * _Nullable headers);
 FOUNDATION_EXPORT NSString *_Nullable YTKACESABRPoTokenString(void);
 FOUNDATION_EXPORT NSUInteger YTKACESABRPoTokenLength(void);
-FOUNDATION_EXPORT void YTKACESABRSetNativeHeaders(
-    NSDictionary<NSString *, NSString *> *headers);
 FOUNDATION_EXPORT void YTKACESABRSetNativeRequest(NSURLRequest *request);
 FOUNDATION_EXPORT void YTKACESABRSetCurrentVideoID(NSString * _Nullable videoID);
 FOUNDATION_EXPORT id _Nullable YTKACECachedPlayerResponse(NSString *videoID);
@@ -38,10 +36,7 @@ FOUNDATION_EXPORT void YTKACEPreparePlayerWithRoute(NSString *videoID,
 FOUNDATION_EXPORT void YTKACEPreparePlayer(NSString *videoID,
                                            YTKACEPlayerReloadCompletion completion);
 FOUNDATION_EXPORT BOOL YTKACEPlaybackTemplateReady(void);
-FOUNDATION_EXPORT void YTKACESABRRestoreSeed(void);
-FOUNDATION_EXPORT void YTKACERestorePlayerRequest(void);
 FOUNDATION_EXPORT void YTKACEInstallFeedDownloadHooks(void);
-FOUNDATION_EXPORT void YTKACEDiscardRestoredRequest(void);
 FOUNDATION_EXPORT void YTKACEResolvePlayerResponse(
     NSString *videoID,
     YTKACEPlayerReloadCompletion completion);

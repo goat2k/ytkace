@@ -20,7 +20,7 @@ command -v python3 >/dev/null 2>&1
 test -f "$INPUT"
 test -f "$DYLIB"
 
-unzip -q "$INPUT" -d "$WORK"
+python3 "$ROOT/Tools/extract_ipa.py" "$INPUT" "$WORK" --version "${YTKACE_BASE_VERSION:-}"
 APP="$(find "$WORK/Payload" -mindepth 1 -maxdepth 1 -type d -name '*.app' -print -quit)"
 test -n "$APP"
 

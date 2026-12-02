@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "AiSList.h"
 #import "../Downloads/DownloadLog.h"
 #import "../../Runtime/Localization.h"
@@ -44,7 +45,7 @@ void YTKACELookupChannelHandle(NSString *videoID, void (^completion)(NSString *h
     ];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:components.URL];
     request.timeoutInterval = 15.0;
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
             ? ((NSHTTPURLResponse *)response).statusCode : 0;
@@ -89,15 +90,11 @@ static void YTKACEAiSListSubmit(NSString *handle, NSString *videoID, NSString *n
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:@"YTKACE" forHTTPHeaderField:@"User-Agent"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
             ? ((NSHTTPURLResponse *)response).statusCode : 0;
-        NSString *text = data.length != 0 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-        YTKACEDownloadLog(@"aislist", @"report %@ video=%@ status=%ld", handle, videoID, (long)status);
-        YTKACEDebugLog(@"aislist", @"report response=%@ error=%@",
-                       text.length > 300 ? [text substringToIndex:300] : (text ?: @"-"),
-                       error.localizedDescription ?: @"-");
+        YTKACEDownloadLog(@"aislist", @"report status=%ld", (long)status);
         dispatch_async(dispatch_get_main_queue(), ^{
             YTKACEShowNotice(YTKACEAiSListResultMessage(status));
         });

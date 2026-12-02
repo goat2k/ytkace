@@ -123,7 +123,7 @@ static void YTKACECleanCopyEndpoint(id sharer) {
     if (![copyText respondsToSelector:getText] || ![copyText respondsToSelector:setText]) return;
     NSString *text = ((id (*)(id, SEL))objc_msgSend)(copyText, getText);
     NSString *cleaned = YTKACECleanLinksInText(text);
-    YTKACEDebugLog(@"links", @"copy text %@ -> %@", text ?: @"-", cleaned ?: @"-");
+
     if (cleaned != nil && ![cleaned isEqualToString:text]) {
         ((void (*)(id, SEL, id))objc_msgSend)(copyText, setText, cleaned);
     }
@@ -132,7 +132,6 @@ static void YTKACECleanCopyEndpoint(id sharer) {
 #define YTKACE_SHARE_OBJECT_HOOK(name, original) \
 static void name(id receiver, SEL selector, id objectID, long long type, id URL, id title, id success, id failure) { \
     id cleaned = YTKACECleanLinkObject(URL); \
-    YTKACEDebugLog(@"links", @"%@ url %@ -> %@", NSStringFromClass([receiver class]), URL, cleaned); \
     ((void (*)(id, SEL, id, long long, id, id, id, id))original)(receiver, selector, objectID, type, cleaned, title, \
                                                                   success, failure); \
 }
@@ -151,7 +150,7 @@ static void YTKACESystemShareText(id receiver, SEL selector, id text, id URL, id
                                   id success, id failure) {
     id cleanedText = YTKACECleanLinkObject(text);
     id cleanedURL = YTKACECleanLinkObject(URL);
-    YTKACEDebugLog(@"links", @"system text %@ url %@ -> %@", text, URL, cleanedURL);
+
     ((void (*)(id, SEL, id, id, id, id, id, id))OriginalSystemShareText)(receiver, selector, cleanedText, cleanedURL,
                                                                          subject, entity, success, failure);
 }
@@ -159,7 +158,7 @@ static void YTKACESystemShareText(id receiver, SEL selector, id text, id URL, id
 static id YTKACESystemItem(id receiver, SEL selector, id controller, id activityType) {
     id item = ((id (*)(id, SEL, id, id))OriginalSystemItem)(receiver, selector, controller, activityType);
     id cleaned = YTKACECleanLinkObject(item);
-    YTKACEDebugLog(@"links", @"system item %@ %@ -> %@", activityType, item, cleaned);
+
     return cleaned;
 }
 

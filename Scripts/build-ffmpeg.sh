@@ -11,21 +11,31 @@ TOOLCHAIN="$THEOS/toolchain/linux/iphone/bin"
 if [[ ! -x "$TOOLCHAIN/clang" ]] || ! "$TOOLCHAIN/clang" --version >/dev/null 2>&1; then
     TOOLCHAIN="$(dirname "$(xcrun -sdk iphoneos -f clang)")"
 fi
-VERSION="${FFMPEG_VERSION:-8.1.2}"
+AR="$TOOLCHAIN/ar"
+RANLIB="$TOOLCHAIN/ranlib"
+if [[ "$(uname -s)" == Darwin ]]; then
+    AR="$(xcrun --sdk iphoneos -f ar)"
+    RANLIB="$(xcrun --sdk iphoneos -f ranlib)"
+elif [[ -x "$TOOLCHAIN/llvm-ar" && -x "$TOOLCHAIN/llvm-ranlib" ]]; then
+    AR="$TOOLCHAIN/llvm-ar"
+    RANLIB="$TOOLCHAIN/llvm-ranlib"
+fi
+VERSION=8.1.4
+SHA256=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 MINOS="${FFMPEG_MIN_IOS:-15.0}"
 BUILD="$ROOT/.build/ffmpeg"
 SOURCE="$BUILD/ffmpeg-$VERSION"
-OUTPUT="$ROOT/Vendor/FFmpeg"
+OUTPUT="${FFMPEG_OUTPUT:-$ROOT/Vendor/FFmpeg}"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu)}"
 
 mkdir -p "$BUILD" "$OUTPUT/lib"
 if [[ ! -f "$BUILD/ffmpeg-$VERSION.tar.xz" ]]; then
-    curl -L --fail "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz" \
+    curl --proto "=https" --proto-redir "=https" -L --fail "https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz" \
         -o "$BUILD/ffmpeg-$VERSION.tar.xz"
 fi
-if [[ ! -d "$SOURCE" ]]; then
-    tar -xf "$BUILD/ffmpeg-$VERSION.tar.xz" -C "$BUILD"
-fi
+echo "$SHA256  $BUILD/ffmpeg-$VERSION.tar.xz" | shasum -a 256 -c -
+rm -rf "$SOURCE"
+tar -xf "$BUILD/ffmpeg-$VERSION.tar.xz" -C "$BUILD"
 
 build_arch() {
     local arch="$1"
@@ -43,13 +53,13 @@ build_arch() {
         --sysroot="$SDK" \
         --cc="$TOOLCHAIN/clang" \
         --cxx="$TOOLCHAIN/clang++" \
-        --ar="$TOOLCHAIN/ar" \
-        --ranlib="$TOOLCHAIN/ranlib" \
+        --ar="$AR" \
+        --ranlib="$RANLIB" \
         --nm="$TOOLCHAIN/nm" \
         --strip="$TOOLCHAIN/strip" \
-        --extra-cflags="-target $target -miphoneos-version-min=$MINOS -fPIC -fvisibility=hidden" \
-        --extra-cxxflags="-target $target -miphoneos-version-min=$MINOS -fPIC -fvisibility=hidden" \
-        --extra-ldflags="-target $target -miphoneos-version-min=$MINOS" \
+        --extra-cflags="-isysroot $SDK -target $target -miphoneos-version-min=$MINOS -fPIC -fvisibility=hidden" \
+        --extra-cxxflags="-isysroot $SDK -target $target -miphoneos-version-min=$MINOS -fPIC -fvisibility=hidden" \
+        --extra-ldflags="-isysroot $SDK -target $target -miphoneos-version-min=$MINOS" \
         --enable-static \
         --disable-shared \
         --enable-pic \
@@ -77,13 +87,19 @@ build_arch() {
         --enable-encoder=h264_videotoolbox,hevc_videotoolbox \
         --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox,vp9_videotoolbox,av1_videotoolbox \
         --disable-iconv \
-        --disable-zlib \
+        --enable-zlib \
         --disable-bzlib \
         --disable-lzma \
         --disable-securetransport \
         --enable-videotoolbox \
         --disable-audiotoolbox \
         --disable-avfoundation
+    # The muxer handles local files only. Reject unexpected protocol support.
+    enabled_protocols="$(awk '/^#define CONFIG_.*_PROTOCOL 1$/ {print $2}' config_components.h)"
+    [[ "$enabled_protocols" == "CONFIG_FILE_PROTOCOL" ]]
+    for feature in MOV_DEMUXER MATROSKA_DEMUXER MP4_MUXER PNG_DECODER H264_VIDEOTOOLBOX_ENCODER HEVC_VIDEOTOOLBOX_ENCODER; do
+        grep -qx "#define CONFIG_${feature} 1" config_components.h
+    done
     make -j"$JOBS"
     make install
 }

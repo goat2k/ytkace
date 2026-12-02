@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "DownloadProgressView.h"
 #import "../../Runtime/Preferences.h"
 #import "../../Runtime/Localization.h"
@@ -423,7 +424,7 @@ NSNotificationName const YTKACEDownloadJobsDidChangeNotification = @"YTKACEDownl
 - (void)loadThumbnailForItem:(YTKACEDownloadProgressItem *)item {
     if (item.thumbnailURL == nil) return;
     NSString *identifier = item.identifier;
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:item.thumbnailURL completionHandler:^(NSData *data,
             NSURLResponse *response, NSError *error) {
         (void)response;

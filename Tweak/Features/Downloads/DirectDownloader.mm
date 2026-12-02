@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "DirectDownloader.h"
 #import "StreamResolver.h"
 #import "DownloadLog.h"
@@ -63,7 +64,7 @@ static NSData *YTKACEDirectFetch(NSURLRequest *request, YTKACEDirectTask *task,
     __block NSInteger code = 0;
     __block NSError *failure = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    NSURLSessionDataTask *dataTask = [NSURLSession.sharedSession dataTaskWithRequest:request
+    NSURLSessionDataTask *dataTask = [YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *taskError) {
             result = data;
             failure = taskError;
@@ -109,6 +110,10 @@ static NSData *YTKACEDirectFetch(NSURLRequest *request, YTKACEDirectTask *task,
     didReceiveData:(NSData *)data {
     (void)session;
     (void)dataTask;
+    if (data.length > (NSUInteger)YTKACEDirectChunkSize - self.data.length) {
+        [dataTask cancel];
+        return;
+    }
     [self.data appendData:data];
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (self.received != nil && now - self.lastReport >= 0.1) {
@@ -134,7 +139,7 @@ static NSData *YTKACEDirectFetchChunk(NSURLRequest *request, YTKACEDirectTask *t
     receiver.data = [NSMutableData data];
     receiver.done = dispatch_semaphore_create(0);
     receiver.received = received;
-    NSURLSessionDataTask *dataTask = [NSURLSession.sharedSession dataTaskWithRequest:request];
+    NSURLSessionDataTask *dataTask = [YTKACEPrivateSession() dataTaskWithRequest:request];
     dataTask.delegate = receiver;
     task.currentTask = dataTask;
     [dataTask resume];
@@ -163,7 +168,9 @@ static NSMutableURLRequest *YTKACEDirectAPIRequest(NSString *path, NSDictionary 
 }
 
 static NSString *YTKACEDirectVisitor(BOOL refresh, YTKACEDirectTask *task) {
-    NSDictionary *cached = YTKACEPreferenceObject(YTKACEDirectVisitorKey);
+    static NSDictionary *sessionVisitor;
+    NSDictionary *cached;
+    @synchronized (YTKACEDirectVisitorKey) { cached = sessionVisitor; }
     if (!refresh && [cached isKindOfClass:NSDictionary.class]) {
         NSString *value = cached[@"id"];
         NSNumber *time = cached[@"time"];
@@ -184,8 +191,7 @@ static NSString *YTKACEDirectVisitor(BOOL refresh, YTKACEDirectTask *task) {
         visitor = [value isKindOfClass:NSString.class] ? value : nil;
     }
     if (visitor.length == 0) return nil;
-    YTKACESetPreferenceObject(YTKACEDirectVisitorKey,
-        @{@"id": visitor, @"time": @(NSDate.date.timeIntervalSince1970)});
+    @synchronized (YTKACEDirectVisitorKey) { sessionVisitor = @{@"id": visitor, @"time": @(NSDate.date.timeIntervalSince1970)}; }
     return visitor;
 }
 

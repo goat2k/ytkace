@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Preferences.h"
 #import "../../UI/Notice.h"
@@ -497,7 +498,7 @@ static const void *YTKACEAvatarViewGestureAssociation =
     NSString *upgraded = YTKACEHighResAvatarURL(absolute);
     if (upgraded == nil) return;
     __weak UIView *weakView = view;
-    [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:upgraded]
+    [[YTKACEPrivateSession() dataTaskWithURL:[NSURL URLWithString:upgraded]
         completionHandler:^(NSData *data, __unused NSURLResponse *response,
                             __unused NSError *error) {
         UIImage *full = data.length != 0 ? [UIImage imageWithData:data] : nil;

@@ -25,16 +25,7 @@ News, test builds and giveaways: [Telegram](https://t.me/ytkace)
 - **Architecture:** arm64
 - **YTKACE:** 1.1.9
 
-YouTube 21.47.6 requires iOS 17, so two IPAs are published:
-
-| IPA | YouTube base | iOS |
-| --- | --- | --- |
-| `YTKACE_1.1.9_YouTube_iOS16_21.33.6.ipa` | 21.33.6 | 16.0 and newer |
-| `YTKACE_1.1.9_YouTube_21.47.6.ipa` | 21.47.6 | 17.0 and newer |
-
-Pick the 21.47.6 build unless you are on iOS 16. Either one installs with TrollStore or a developer-certificate sideloader.
-
-Need a certificate? [FlareStore](https://flarestore.vip/p/ytkace)
+The hardened IPA uses YouTube 21.47.6 and requires iOS 17.0 or later.
 
 ## Install
 
@@ -47,15 +38,15 @@ https://itzzace.github.io/ytkace/
 Rootless and roothide packages are both published. The repository page also has an
 [Add to Sileo](https://itzzace.github.io/ytkace/) button.
 
-**Sideloaded.** Download the IPA for your iOS version from the [latest release](https://github.com/itzzace/ytkace/releases/latest) and install it with TrollStore, AltStore, SideStore or LiveContainer.
+**Sideloaded.** Install the IPA artifact from your manual build with your preferred sideloader or import it into LiveContainer.
 
 **Open in YTKACE.** Sideloaded IPAs include a Safari extension that opens YouTube links in the app. Go to Settings → Apps → Safari → Extensions → Open in YTKACE (Settings → Safari on older iOS versions). Turn it on, set YouTube website access to **Allow**, then reload any open YouTube tabs.
 
 ## Build
 
-Fork the repository, enable Actions, open the **IPA** workflow and provide a direct link to a decrypted YouTube IPA you are legally allowed to use. The completed workflow provides the injected IPA as an artifact. The **Deb** workflow builds the tweak package.
+In your fork, open **Actions → IPA → Run workflow** and select **security-hardened**. Supply the HTTPS download URL of your trusted, decrypted YouTube 21.47.6 IPA and its SHA-256 from your trusted local copy (on macOS, run `shasum -a 256 YouTube.ipa`). For a private download URL, store it as the repository secret `YOUTUBE_IPA_URL` and leave the URL input blank. The build returns one artifact containing `YTKACE_YouTube_21.47.6.ipa`. The separate **Deb** workflow builds jailbreak packages.
 
-To build both IPAs in one run, fill in the second URL field as well: the workflow takes an iOS 16 base (21.33.6) and an optional iOS 17+ base (21.47.6), and uploads them as separate artifacts. Leaving the second field empty builds a single IPA.
+Download request templates stay in memory. After a cold start, a playlist download may need you to play a video briefly. Enable debug logs in YTKACE settings to record download diagnostics.
 
 ## Settings
 

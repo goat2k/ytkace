@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
@@ -408,7 +409,7 @@ void YTKACEFetchCuesForURL(NSURL *url,
         completion(nil);
         return;
     }
-    [[NSURLSession.sharedSession dataTaskWithURL:url
+    [[YTKACEPrivateSession() dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *response,
                             NSError *error) {
         (void)response;
@@ -476,7 +477,7 @@ void YTKACEFetchCaptionCues(id playerResponse,
             completion(nil, nil);
             return;
         }
-        [[NSURLSession.sharedSession dataTaskWithURL:url
+        [[YTKACEPrivateSession() dataTaskWithURL:url
             completionHandler:^(NSData *data, NSURLResponse *response,
                                 NSError *error) {
             (void)response;
@@ -529,7 +530,7 @@ static void YTKACEFetchTranscript(id track,
         completion(nil);
         return;
     }
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:URL
       completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         (void)response;

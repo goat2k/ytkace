@@ -1,3 +1,5 @@
+#import "../../Runtime/ServiceIdentity.h"
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
@@ -822,7 +824,7 @@ static void YTKACEDislikeFetch(NSString *videoID) {
                                  NSCharacterSet.URLQueryAllowedCharacterSet]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]];
     request.timeoutInterval = 10.0;
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         id dislikes = [json isKindOfClass:NSDictionary.class] ? json[@"dislikes"] : nil;
@@ -936,16 +938,13 @@ static dispatch_queue_t YTKACEVoteQueue(void) {
 }
 
 static NSString *YTKACERYDUserID(void) {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *user = [defaults stringForKey:YTKACERYDUserKey];
-    if (user.length == 36) return user;
-    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    char buffer[37] = {0};
-    for (int i = 0; i < 36; i++) buffer[i] = letters[arc4random_uniform((uint32_t)(sizeof letters - 1))];
-    user = @(buffer);
-    [defaults setObject:user forKey:YTKACERYDUserKey];
-    [defaults setBool:NO forKey:YTKACERYDRegisteredKey];
-    return user;
+    return YTKACEServiceIdentity(YTKACERYDUserKey, ^{
+        static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        char buffer[37] = {0};
+        for (int i = 0; i < 36; i++) buffer[i] = letters[arc4random_uniform(sizeof(letters) - 1)];
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:YTKACERYDRegisteredKey];
+        return @(buffer);
+    });
 }
 
 static id YTKACERYDRequest(NSString *method, NSString *path, NSDictionary *body, NSInteger *status) {
@@ -960,7 +959,7 @@ static id YTKACERYDRequest(NSString *method, NSString *path, NSDictionary *body,
     __block id result = nil;
     __block NSInteger code = 0;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [[NSURLSession.sharedSession dataTaskWithRequest:request
+    [[YTKACEPrivateSession() dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *response, __unused NSError *error) {
         code = [(NSHTTPURLResponse *)response statusCode];
         if (data.length != 0) result = [NSJSONSerialization JSONObjectWithData:data
@@ -975,14 +974,19 @@ static id YTKACERYDRequest(NSString *method, NSString *path, NSDictionary *body,
 // Finds a 4-byte prefix whose SHA-512 with the challenge starts with enough zero bits.
 static NSString *YTKACERYDSolve(NSDictionary *puzzle) {
     if (![puzzle isKindOfClass:NSDictionary.class]) return nil;
-    NSData *challenge = [[NSData alloc] initWithBase64EncodedString:puzzle[@"challenge"] ?: @"" options:0];
+    NSString *encoded = puzzle[@"challenge"];
+    if (![encoded isKindOfClass:NSString.class] || encoded.length > 32 ||
+        ![puzzle[@"difficulty"] isKindOfClass:NSNumber.class]) return nil;
+    NSData *challenge = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
     NSInteger difficulty = [puzzle[@"difficulty"] integerValue];
-    if (challenge.length == 0 || difficulty <= 0 || difficulty > 30) return nil;
+    if (challenge.length != 16 || difficulty <= 0 || difficulty > 30) return nil;
     uint8_t buffer[20] = {0};
     memcpy(buffer + 4, challenge.bytes, MIN((NSUInteger)16, challenge.length));
     uint64_t limit = ((uint64_t)1 << difficulty) * 5;
+    CFTimeInterval deadline = CACurrentMediaTime() + 2.0;
     uint8_t hash[CC_SHA512_DIGEST_LENGTH];
     for (uint64_t attempt = 0; attempt < limit && attempt <= UINT32_MAX; attempt++) {
+        if (attempt % 4096 == 0 && CACurrentMediaTime() >= deadline) return nil;
         uint32_t value = (uint32_t)attempt;
         buffer[0] = value & 0xff; buffer[1] = (value >> 8) & 0xff;
         buffer[2] = (value >> 16) & 0xff; buffer[3] = (value >> 24) & 0xff;
@@ -1012,6 +1016,7 @@ static BOOL YTKACERYDRegister(NSString *user) {
 static void YTKACERYDSubmitVote(NSString *videoID, NSInteger value) {
     dispatch_async(YTKACEVoteQueue(), ^{
         NSString *user = YTKACERYDUserID();
+        if (!user.length) return;
         if (![NSUserDefaults.standardUserDefaults boolForKey:YTKACERYDRegisteredKey] && !YTKACERYDRegister(user)) return;
         for (int attempt = 0; attempt < 2; attempt++) {
             NSInteger code = 0;

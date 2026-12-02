@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Localization.h"
@@ -196,24 +197,23 @@ heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     cell.imageView.image = YTKACEPlaylistPlaceholderImage();
     NSString *thumbnail = item[@"thumbnail"];
     NSString *videoID = item[@"videoId"];
-    if (thumbnail.length != 0) {
+    if (thumbnail.length && (YTKACEHTTPSDomain([NSURL URLWithString:thumbnail], @"ytimg.com") ||
+        YTKACEHTTPSDomain([NSURL URLWithString:thumbnail], @"ggpht.com"))) {
         UIImage *cached = YTKACEPlaylistThumbnails[videoID];
         if (cached != nil) {
             cell.imageView.image = cached;
         } else {
             __weak UITableView *weakTable = tableView;
-            dispatch_async(dispatch_get_global_queue(
-                DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
-                NSData *data = [NSData dataWithContentsOfURL:
-                    [NSURL URLWithString:thumbnail]];
-                UIImage *image = data != nil ? [UIImage imageWithData:data] : nil;
-                if (image == nil) return;
+            [[YTKACEPrivateSession() dataTaskWithURL:[NSURL URLWithString:thumbnail]
+                completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+                UIImage *image = !error && data.length ? [UIImage imageWithData:data] : nil;
+                if (!image) return;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     YTKACEPlaylistThumbnails[videoID] = image;
-                    [weakTable reloadRowsAtIndexPaths:@[indexPath]
-                                     withRowAnimation:UITableViewRowAnimationNone];
+                    if ((NSUInteger)indexPath.row < self.items.count && [self.items[indexPath.row][@"videoId"] isEqual:videoID])
+                        [weakTable reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
                 });
-            });
+            }] resume];
         }
     }
     return cell;
@@ -323,7 +323,6 @@ static void YTKACERunPlaylistQueue(NSArray<NSDictionary *> *queue,
                 YTKACELocalized(@"Downloaded %lu videos, %lu unavailable"),
                 (unsigned long)started, (unsigned long)failed];
         if (started == 0 && failed != 0) {
-            YTKACEDiscardRestoredRequest();
             message = YTKACELocalized(
                 @"Play any video once to refresh downloads, then try again.");
         }
@@ -568,16 +567,16 @@ static void YTKACECollectPlaylistJSON(id node, NSMutableArray<NSDictionary *> *i
     }
 }
 
-extern id YTKACELatestPlayerAuthorization;
+extern __weak id YTKACELatestPlayerAuthorization;
 extern NSString *YTKACEPlayerOnBehalfOfUser(void);
-static id YTKACERequestAuthorization;
+static __weak id YTKACERequestAuthorization;
 static IMP OriginalAuthorizeCompletion;
 static IMP OriginalAuthorizeCallback;
 
 static void YTKACENoteAuthorization(id receiver, id request) {
-    if (![request isKindOfClass:NSURLRequest.class]) return;
-    NSString *host = ((NSURLRequest *)request).URL.host;
-    if ([host containsString:@"youtube"]) YTKACERequestAuthorization = receiver;
+    if (!YTKACEPlaylistDownloadEnabled() || ![request isKindOfClass:NSURLRequest.class]) return;
+    NSURL *url = ((NSURLRequest *)request).URL;
+    if (YTKACEHTTPSDomain(url, @"youtube.com") || YTKACEHTTPSDomain(url, @"youtubei.googleapis.com")) YTKACERequestAuthorization = receiver;
 }
 
 static void YTKACEAuthorizeCompletion(id receiver, SEL selector, id request, id handler) {
@@ -590,31 +589,23 @@ static void YTKACEAuthorizeCallback(id receiver, SEL selector, id request, id ca
     ((void (*)(id, SEL, id, id))OriginalAuthorizeCallback)(receiver, selector, request, callback);
 }
 
-static NSString *YTKACEPlaylistAuthHeader(void) {
-    id auth = YTKACELatestPlayerAuthorization ?: YTKACERequestAuthorization;
-    if (auth == nil) return nil;
-    for (NSString *selectorName in @[@"accessToken", @"token", @"authToken", @"oauthToken"]) {
-        SEL selector = NSSelectorFromString(selectorName);
-        if (![auth respondsToSelector:selector]) continue;
-        id value = ((id (*)(id, SEL))objc_msgSend)(auth, selector);
-        if ([value isKindOfClass:NSString.class] && [value length] != 0)
-            return [@"Bearer " stringByAppendingString:value];
-    }
-    SEL authorize = NSSelectorFromString(@"authorizeRequest:completionHandler:");
-    if ([auth respondsToSelector:authorize]) {
-        NSMutableURLRequest *probe = [NSMutableURLRequest requestWithURL:
-            [NSURL URLWithString:@"https://youtubei.googleapis.com/youtubei/v1/browse"]];
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        ((void (*)(id, SEL, NSMutableURLRequest *, void (^)(NSError *)))objc_msgSend)(auth, authorize, probe,
-            ^(__unused NSError *error) { dispatch_semaphore_signal(done); });
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
-        NSString *header = [probe valueForHTTPHeaderField:@"Authorization"];
-        if (header.length != 0) return header;
-    }
-    return nil;
+// Let YouTube sign the actual browse request. The tweak never asks for an OAuth token.
+static BOOL YTKACEAuthorizeBrowse(id auth, NSMutableURLRequest *request) {
+    SEL selector = NSSelectorFromString(@"authorizeRequest:completionHandler:");
+    if (![auth respondsToSelector:selector]) return NO;
+    NSURL *endpoint = request.URL;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block BOOL signedRequest = NO;
+    ((void (*)(id, SEL, id, id))objc_msgSend)(auth, selector, request, ^(NSError *error) {
+        signedRequest = !error && [request.URL isEqual:endpoint] &&
+            [request valueForHTTPHeaderField:@"Authorization"].length != 0;
+        dispatch_semaphore_signal(done);
+    });
+    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0 &&
+        signedRequest;
 }
 
-static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, NSString *authHeader, NSUInteger *pagesOut) {
+static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, id auth, NSUInteger *pagesOut) {
     NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSString *continuation = nil;
@@ -622,21 +613,18 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
     NSMutableSet<NSString *> *tried = [NSMutableSet set];
     NSUInteger empty = 0;
     NSString *visitor = nil;
-    NSString *pageID = authHeader.length != 0 ? YTKACEPlayerOnBehalfOfUser() : nil;
+    NSString *pageID = auth != nil ? YTKACEPlayerOnBehalfOfUser() : nil;
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"21.40.5";
     NSString *agent = [NSString stringWithFormat:
         @"com.google.ios.youtube/%@ (iPhone16,2; U; CPU iOS 18_6 like Mac OS X; en_US)", version];
-    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
-    config.HTTPCookieStorage = nil;
-    config.HTTPShouldSetCookies = NO;
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+    NSURLSession *session = YTKACEPrivateSession();
     NSUInteger page = 0;
     for (; page < 200; page++) {
         NSMutableDictionary *client = [@{@"clientName": @"IOS", @"clientVersion": version, @"deviceMake": @"Apple",
             @"deviceModel": @"iPhone16,2", @"osName": @"iPhone", @"osVersion": @"18.6", @"hl": @"en", @"gl": @"US"} mutableCopy];
         if (visitor.length != 0) client[@"visitorData"] = visitor;
         NSMutableDictionary *context = [@{@"client": client} mutableCopy];
-        if (authHeader.length != 0 && pageID.length != 0) context[@"user"] = @{@"onBehalfOfUser": pageID};
+        if (auth != nil && pageID.length != 0) context[@"user"] = @{@"onBehalfOfUser": pageID};
         NSMutableDictionary *body = [@{@"context": context} mutableCopy];
         if (page == 0) body[@"browseId"] = [playlistID hasPrefix:@"VL"] ? playlistID : [@"VL" stringByAppendingString:playlistID];
         else body[@"continuation"] = continuation;
@@ -649,9 +637,9 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
         [request setValue:@"5" forHTTPHeaderField:@"X-Youtube-Client-Name"];
         [request setValue:version forHTTPHeaderField:@"X-Youtube-Client-Version"];
         if (visitor.length != 0) [request setValue:visitor forHTTPHeaderField:@"X-Goog-Visitor-Id"];
-        if (authHeader.length != 0) [request setValue:authHeader forHTTPHeaderField:@"Authorization"];
-        if (authHeader.length != 0 && pageID.length != 0) [request setValue:pageID forHTTPHeaderField:@"X-Goog-PageId"];
+        if (auth != nil && pageID.length != 0) [request setValue:pageID forHTTPHeaderField:@"X-Goog-PageId"];
         request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        if (auth != nil && !YTKACEAuthorizeBrowse(auth, request)) break;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block NSData *data = nil;
         __block NSInteger status = 0;
@@ -661,11 +649,11 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
             if ([response isKindOfClass:NSHTTPURLResponse.class]) status = ((NSHTTPURLResponse *)response).statusCode;
             dispatch_semaphore_signal(done);
         }] resume];
-        dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC)) != 0) break;
         id json = data != nil ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         if (![json isKindOfClass:NSDictionary.class] || status >= 400) {
             YTKACEDownloadLog(@"playlist", @"page %lu failed status=%ld bytes=%lu auth=%d", (unsigned long)page,
-                              (long)status, (unsigned long)data.length, authHeader.length != 0);
+                              (long)status, (unsigned long)data.length, auth != nil);
             break;
         }
         id newVisitor = json[@"responseContext"][@"visitorData"];
@@ -689,7 +677,7 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
                 alert = YTKACEPlaylistRunsText(renderer[@"text"]) ?: YTKACEPlaylistRunsText(renderer[@"title"]);
         }
         YTKACEDebugLog(@"playlist", @"page %lu auth=%d status=%ld bytes=%lu added=%lu tokens=%lu alert=%@",
-                          (unsigned long)page, authHeader.length != 0, (long)status, (unsigned long)data.length,
+                          (unsigned long)page, auth != nil, (long)status, (unsigned long)data.length,
                           (unsigned long)(items.count - before), (unsigned long)tokens.count, alert ?: @"-");
         empty = added ? 0 : empty + 1;
         if (continuation.length == 0 || empty >= 2) {
@@ -699,7 +687,6 @@ static NSArray<NSDictionary *> *YTKACEFetchPlaylistPages(NSString *playlistID, N
         }
         [tried addObject:continuation];
     }
-    [session finishTasksAndInvalidate];
     if (pagesOut != NULL) *pagesOut = page;
     return items;
 }
@@ -714,13 +701,10 @@ static void YTKACEFetchFullPlaylist(NSString *playlistID, void (^completion)(NSA
         NSUInteger pages = 0;
         NSArray<NSDictionary *> *items = personal ? @[] : YTKACEFetchPlaylistPages(playlistID, nil, &pages);
         if (items.count == 0) {
-            NSString *header = YTKACEPlaylistAuthHeader();
-            YTKACEDebugLog(@"playlist", @"auth personal=%d header=%d player=%d request=%d page=%d", personal,
-                              header.length != 0, YTKACELatestPlayerAuthorization != nil,
-                              YTKACERequestAuthorization != nil, YTKACEPlayerOnBehalfOfUser().length != 0);
-            if (header.length != 0) items = YTKACEFetchPlaylistPages(playlistID, header, &pages);
-            else YTKACEDownloadLog(@"playlist", @"no auth header player=%d request=%d",
-                                   YTKACELatestPlayerAuthorization != nil, YTKACERequestAuthorization != nil);
+            id auth = YTKACELatestPlayerAuthorization;
+            if (![auth respondsToSelector:NSSelectorFromString(@"authorizeRequest:completionHandler:")])
+                auth = YTKACERequestAuthorization;
+            if (auth != nil) items = YTKACEFetchPlaylistPages(playlistID, auth, &pages);
         }
         YTKACEDownloadLog(@"playlist", @"fetched %lu items in %lu pages for %@", (unsigned long)items.count,
                           (unsigned long)pages, playlistID);

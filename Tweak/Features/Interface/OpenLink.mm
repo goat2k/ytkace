@@ -116,7 +116,7 @@ static void YTKACEOpenLinkURL(NSURL *URL, UIView *view) {
                 eventClass, eventSelector, command, view, nil, YTKACEOpenLinkController(view));
             if (event != nil) {
                 ((void (*)(id, SEL))objc_msgSend)(event, @selector(send));
-                YTKACEDebugLog(@"openlink", @"sent command for %@", URL.absoluteString);
+
                 return;
             }
         } @catch (__unused NSException *exception) {
@@ -126,7 +126,7 @@ static void YTKACEOpenLinkURL(NSURL *URL, UIView *view) {
     id<UIApplicationDelegate> delegate = UIApplication.sharedApplication.delegate;
     if ([delegate respondsToSelector:@selector(application:openURL:options:)]) {
         [delegate application:UIApplication.sharedApplication openURL:URL options:@{}];
-        YTKACEDebugLog(@"openlink", @"handed %@ to the app", URL.absoluteString);
+
     }
 }
 
@@ -178,7 +178,7 @@ static void YTKACEOpenLinkAskForLink(UIView *view) {
     NSURL *URL = nil;
     if (board.hasURLs && YTKACEOpenLinkIsYouTubeHost(board.URL.host)) URL = board.URL;
     if (URL == nil && board.hasStrings) URL = YTKACEOpenLinkURLInText(board.string);
-    YTKACEDebugLog(@"openlink", @"held search, clipboard link=%@", URL.absoluteString ?: @"none");
+
     if (URL != nil) {
         [[UIImpactFeedbackGenerator.alloc initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
         YTKACEOpenLinkURL(URL, view);

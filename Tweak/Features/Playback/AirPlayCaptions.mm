@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Localization.h"
@@ -386,7 +387,7 @@ static void YTKACEAirPlayLoadVTT(NSDictionary *track,
         return;
     }
     BOOL generated = [track[@"generated"] boolValue];
-    [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:URL]
+    [[YTKACEPrivateSession() dataTaskWithURL:[NSURL URLWithString:URL]
         completionHandler:^(NSData *data, NSURLResponse *response,
                             NSError *error) {
         NSData *tidy = error == nil && data.length != 0

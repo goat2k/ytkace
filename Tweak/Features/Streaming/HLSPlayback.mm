@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
@@ -104,7 +105,7 @@ static NSString *YTKACEVisionVisitor(void) {
     if (fetched.length != 0) return fetched;
     __block NSString *visitor = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    [[NSURLSession.sharedSession dataTaskWithRequest:YTKACEVisionRequest(
+    [[YTKACEPrivateSession() dataTaskWithRequest:YTKACEVisionRequest(
         @"guide?prettyPrint=false&fields=responseContext.visitorData",
         @{@"context": YTKACEVisionContext(nil)}, nil)
         completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -167,7 +168,7 @@ static void YTKACEHLSFetchVisionThen(NSString *videoID, void (^done)(BOOL ready)
             @"contentCheckOk": @YES,
             @"racyCheckOk": @YES
         };
-        [[NSURLSession.sharedSession dataTaskWithRequest:YTKACEVisionRequest(@"player?prettyPrint=false", body, visitor)
+        [[YTKACEPrivateSession() dataTaskWithRequest:YTKACEVisionRequest(@"player?prettyPrint=false", body, visitor)
             completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             id json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
             NSDictionary *root = [json isKindOfClass:NSDictionary.class] ? json : @{};

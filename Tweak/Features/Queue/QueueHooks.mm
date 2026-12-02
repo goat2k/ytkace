@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Localization.h"
@@ -341,7 +342,7 @@ static void YTKACEQueueFetchFromOEmbed(NSString *videoID) {
         @"%%2Fwatch%%3Fv%%3D%@&format=json", videoID];
     NSURL *url = [NSURL URLWithString:address];
     if (url == nil) return;
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:url
       completionHandler:^(NSData *data, __unused NSURLResponse *response,
                           __unused NSError *error) {

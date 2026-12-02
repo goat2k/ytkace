@@ -1,3 +1,4 @@
+#import "../../Runtime/Network.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
@@ -107,7 +108,7 @@ static NSURL *YTKACEOriginalImageURL(NSURL *url) {
 
     NSURL *original = YTKACEOriginalImageURL(url);
     sender.enabled = NO;
-    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+    NSURLSessionDataTask *task = [YTKACEPrivateSession()
         dataTaskWithURL:original
       completionHandler:^(NSData *data, NSURLResponse *response,
                           __unused NSError *error) {
